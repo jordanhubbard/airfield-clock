@@ -12,6 +12,7 @@ class AirportWeatherService extends System.ServiceDelegate {
     var _nearby = false;
     var _latitude = null;
     var _longitude = null;
+    var _airport = null;
 
     function initialize() {
         ServiceDelegate.initialize();
@@ -51,6 +52,7 @@ class AirportWeatherService extends System.ServiceDelegate {
                 airport = "KPAO";
             }
             parameters["ids"] = airport;
+            _airport = airport;
         }
         Storage.setValue("metarStatus", "FETCHING");
         Storage.setValue("fetchEpoch", Time.now().value());
@@ -68,6 +70,8 @@ class AirportWeatherService extends System.ServiceDelegate {
     }
 
     function onWeather(code as Number, data as Dictionary or String or Null) as Void {
+        // A source or location change can happen while the phone fetches data.
+        if (!requestIsCurrent()) { finish(); return; }
         if (code != 200) {
             Storage.setValue("metarStatus", "NET " + code.toString());
             finish();
@@ -86,25 +90,7 @@ class AirportWeatherService extends System.ServiceDelegate {
         }
         var report = null;
         if (_nearby) {
-            var best = null;
-            var lonScale = Math.cos(_latitude * Math.PI / 180.0);
-            for (var i = 0; i < features.size(); i += 1) {
-                var feature = features[i];
-                if (!(feature instanceof Dictionary)) { continue; }
-                var geometry = feature["geometry"];
-                var candidate = feature["properties"];
-                if (!(geometry instanceof Dictionary) || !(candidate instanceof Dictionary)) { continue; }
-                var coordinates = geometry["coordinates"];
-                if (!(coordinates instanceof Array) || coordinates.size() < 2 ||
-                    !(candidate["id"] instanceof String)) { continue; }
-                var dy = coordinates[1] - _latitude;
-                var dx = (coordinates[0] - _longitude) * lonScale;
-                var distance = dx * dx + dy * dy;
-                if (best == null || distance < best) {
-                    best = distance;
-                    report = candidate;
-                }
-            }
+            report = nearestMetar(features, _latitude, _longitude, Time.now().value());
         } else {
             var target = Storage.getValue("airport");
             if (target == null) { target = "KPAO"; }
@@ -128,21 +114,7 @@ class AirportWeatherService extends System.ServiceDelegate {
         var selected = report as Dictionary;
         var airport = selected["id"];
         var observed = selected["obsTime"];
-        var observedEpoch = null;
-        if (observed instanceof String && observed.length() >= 19) {
-            try {
-                observedEpoch = Gregorian.moment({
-                    :year => observed.substring(0, 4).toNumber(),
-                    :month => observed.substring(5, 7).toNumber(),
-                    :day => observed.substring(8, 10).toNumber(),
-                    :hour => observed.substring(11, 13).toNumber(),
-                    :minute => observed.substring(14, 16).toNumber(),
-                    :second => observed.substring(17, 19).toNumber()
-                }).value();
-            } catch (e) {
-                observedEpoch = null;
-            }
-        }
+        var observedEpoch = metarObservationEpoch(observed);
         if (_nearby) { Storage.setValue("airport", airport); }
         Storage.setValue("metar", {
             "airport" => airport,
@@ -164,7 +136,65 @@ class AirportWeatherService extends System.ServiceDelegate {
         finish();
     }
 
+    function requestIsCurrent() {
+        var mode = Storage.getValue("airportMode");
+        var nearest = mode instanceof String && mode.equals("nearby");
+        if (nearest != _nearby) { return false; }
+        if (nearest) {
+            return _latitude == Storage.getValue("nearbyLat") &&
+                   _longitude == Storage.getValue("nearbyLon");
+        }
+        var airport = Storage.getValue("airport");
+        return airport instanceof String && _airport instanceof String && airport.equals(_airport);
+    }
+
     function finish() {
         Background.exit(true);
     }
+}
+
+(:background)
+function metarObservationEpoch(observed) {
+    if (!(observed instanceof String) || observed.length() < 19) { return null; }
+    try {
+        return Gregorian.moment({
+            :year => observed.substring(0, 4).toNumber(),
+            :month => observed.substring(5, 7).toNumber(),
+            :day => observed.substring(8, 10).toNumber(),
+            :hour => observed.substring(11, 13).toNumber(),
+            :minute => observed.substring(14, 16).toNumber(),
+            :second => observed.substring(17, 19).toNumber()
+        }).value();
+    } catch (e) { return null; }
+}
+
+(:background)
+function nearestMetar(features as Array, latitude, longitude, now) {
+    var report = null;
+    var best = null;
+    var lonScale = Math.cos(latitude * Math.PI / 180.0);
+    for (var i = 0; i < features.size(); i += 1) {
+        var feature = features[i];
+        if (!(feature instanceof Dictionary)) { continue; }
+        var geometry = feature["geometry"];
+        var candidate = feature["properties"];
+        if (!(geometry instanceof Dictionary) || !(candidate instanceof Dictionary)) { continue; }
+        var coordinates = geometry["coordinates"];
+        if (!(coordinates instanceof Array) || coordinates.size() < 2 ||
+            !(candidate["id"] instanceof String) || candidate["id"].length() != 4) { continue; }
+        var epoch = metarObservationEpoch(candidate["obsTime"]);
+        if (!(epoch instanceof Number) || now - epoch > 2 * 60 * 60 || epoch - now > 10 * 60) { continue; }
+        var lon = coordinates[0];
+        var lat = coordinates[1];
+        if (!(lon instanceof Number || lon instanceof Float || lon instanceof Double) ||
+            !(lat instanceof Number || lat instanceof Float || lat instanceof Double)) { continue; }
+        var dy = lat - latitude;
+        var dx = (lon - longitude) * lonScale;
+        var distance = dx * dx + dy * dy;
+        if (best == null || distance < best) {
+            best = distance;
+            report = candidate;
+        }
+    }
+    return report;
 }

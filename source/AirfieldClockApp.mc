@@ -22,15 +22,22 @@ class AirfieldClockApp extends Application.AppBase {
         var repairedAirport = !isValidAirportCode(airport);
         if (repairedAirport) {
             Storage.setValue("airport", home);
-            Storage.setValue("airportMode", "selected");
             Storage.deleteValue("metar");
+        }
+        // Adopt Nearest once on installation/update, preserving the saved home.
+        // Subsequent launches retain the user's explicit source selection.
+        if (Storage.getValue("airfieldSourceVersion") != 1) {
+            setAirfieldSource(true);
         }
         if (repairedAirport || Storage.getValue("weatherScheduleVersion") != 3 ||
             Background.getTemporalEventRegisteredTime() == null) {
             // An update can leave a registration from the previous build that
             // is no longer delivered. Replace it once when this version starts.
             if (scheduleWeatherSoon() && Storage.getValue("metar") == null) {
-                Storage.setValue("metarStatus", "WAIT FETCH");
+                var mode = Storage.getValue("airportMode");
+                Storage.setValue("metarStatus",
+                    mode instanceof String && mode.equals("nearby") &&
+                    Storage.getValue("nearbyLat") == null ? "WAIT LOCATION" : "WAIT FETCH");
             }
         }
         return [new AirfieldClockView()];

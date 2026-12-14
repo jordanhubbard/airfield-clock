@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+target="${1:-venu445mm}"
+case "$target" in
+    venu445mm) output="bin/AIRFLD.PRG" ;;
+    d2mach1) output="bin/d2mach1/AIRFLD.PRG" ;;
+    *) echo "Usage: $0 [venu445mm|d2mach1]" >&2; exit 1 ;;
+esac
+
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 sdk_dir="${GARMIN_SDK_HOME:-}"
 
@@ -25,7 +32,7 @@ if [[ -z "$key" || ! -f "$key" ]]; then
     exit 1
 fi
 
-mkdir -p "$project_dir/bin"
+mkdir -p "$project_dir/$(dirname "$output")"
 cd "$project_dir"
-"$compiler" -f monkey.jungle -o bin/AIRFLD.PRG -d venu445mm -y "$key" -r -w
-echo "Built $project_dir/bin/AIRFLD.PRG"
+"$compiler" -f monkey.jungle -o "$output" -d "$target" -y "$key" -r -w
+echo "Built $project_dir/$output ($target)"
