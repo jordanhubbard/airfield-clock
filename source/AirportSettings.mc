@@ -5,16 +5,20 @@ import Toybox.Time;
 import Toybox.WatchUi;
 
 class AirportSettingsMenu extends WatchUi.Menu2 {
+    var _sourceItem;
     function initialize() {
         Menu2.initialize({:title => "Airfield Clock"});
         var home = Storage.getValue("homeAirport");
         if (home == null) { home = "KPAO"; }
         var current = Storage.getValue("airport");
         if (current == null) { current = home; }
-        addItem(new WatchUi.MenuItem("Show home airport", home, :home_show, null));
+        var mode = Storage.getValue("airportMode");
+        var sourceLabel = mode instanceof String && mode.equals("nearby") ? "Nearest" :
+                          (current.equals(home) ? "Home Airfield" : current);
+        _sourceItem = new WatchUi.MenuItem("Airfield", sourceLabel, :airfield_source, null);
+        addItem(_sourceItem);
         addItem(new WatchUi.MenuItem("Set home ICAO", home, :home_enter, null));
         addItem(new WatchUi.MenuItem("Show another ICAO", current, :display_enter, null));
-        addItem(new WatchUi.MenuItem("Nearby reporting airport", null, :nearby, null));
         var units = Storage.getValue("metarUnits");
         addItem(new WatchUi.MenuItem("METAR units",
                  units instanceof String && units.equals("us") ? "inHg / F" : "hPa / C",
@@ -23,6 +27,15 @@ class AirportSettingsMenu extends WatchUi.Menu2 {
         addItem(new WatchUi.MenuItem("KSQL  San Carlos", null, "KSQL", null));
         addItem(new WatchUi.MenuItem("KSJC  San Jose", null, "KSJC", null));
         addItem(new WatchUi.MenuItem("KOAK  Oakland", null, "KOAK", null));
+    }
+
+    function onShow() {
+        Menu2.onShow();
+        var mode = Storage.getValue("airportMode");
+        var home = Storage.getValue("homeAirport");
+        var current = Storage.getValue("airport");
+        _sourceItem.setSubLabel(mode instanceof String && mode.equals("nearby") ? "Nearest" :
+            (current == null || current.equals(home) ? "Home Airfield" : current));
     }
 }
 
@@ -41,16 +54,9 @@ class AirportSettingsDelegate extends WatchUi.Menu2InputDelegate {
             var current = Storage.getValue("airport");
             WatchUi.pushView(new WatchUi.TextPicker(current == null ? "KPAO" : current),
                              new AirportTextDelegate(false), WatchUi.SLIDE_IMMEDIATE);
-        } else if (id == :home_show) {
-            var home = Storage.getValue("homeAirport");
-            setAirport(home == null ? "KPAO" : home);
-            WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
-        } else if (id == :nearby) {
-            Storage.setValue("airportMode", "nearby");
-            Storage.deleteValue("metar");
-            Storage.setValue("metarStatus", "WAIT LOCATION");
-            scheduleWeatherSoon();
-            WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
+        } else if (id == :airfield_source) {
+            WatchUi.pushView(new AirfieldSourceMenu(), new AirfieldSourceDelegate(),
+                             WatchUi.SLIDE_IMMEDIATE);
         } else if (id == :metar_units) {
             WatchUi.pushView(new MetarUnitsMenu(), new MetarUnitsDelegate(),
                              WatchUi.SLIDE_IMMEDIATE);
@@ -58,6 +64,43 @@ class AirportSettingsDelegate extends WatchUi.Menu2InputDelegate {
             setAirport(id);
             WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
         }
+    }
+}
+
+class AirfieldSourceMenu extends WatchUi.Menu2 {
+    function initialize() {
+        Menu2.initialize({:title => "Airfield"});
+        var home = Storage.getValue("homeAirport");
+        addItem(new WatchUi.MenuItem("Home Airfield", home == null ? "KPAO" : home,
+                                     :source_home, null));
+        addItem(new WatchUi.MenuItem("Nearest", "With aviation weather", :source_nearest, null));
+    }
+}
+
+class AirfieldSourceDelegate extends WatchUi.Menu2InputDelegate {
+    function initialize() { Menu2InputDelegate.initialize(); }
+
+    function onSelect(item) {
+        var id = item.getId();
+        if (id == :source_home || id == :source_nearest) {
+            setAirfieldSource(id == :source_nearest);
+            WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
+        }
+    }
+}
+
+function setAirfieldSource(nearest) {
+    Storage.setValue("airfieldSourceVersion", 1);
+    if (nearest) {
+        Storage.setValue("airportMode", "nearby");
+        Storage.deleteValue("metar");
+        Storage.deleteValue("nearbyLat");
+        Storage.deleteValue("nearbyLon");
+        scheduleWeatherSoon();
+        Storage.setValue("metarStatus", "WAIT LOCATION");
+    } else {
+        var home = Storage.getValue("homeAirport");
+        setAirport(home == null ? "KPAO" : home);
     }
 }
 
@@ -115,7 +158,9 @@ function setHomeAirport(code) {
         Storage.setValue("homeAirport", code);
         // Keep the home airport on screen when it was already selected.
         var current = Storage.getValue("airport");
-        if (current instanceof String && current.equals(oldHome)) { setAirport(code); }
+        var mode = Storage.getValue("airportMode");
+        if (!(mode instanceof String && mode.equals("nearby")) &&
+            current instanceof String && current.equals(oldHome)) { setAirport(code); }
     }
 }
 

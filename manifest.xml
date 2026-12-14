@@ -4,6 +4,7 @@
         <iq:products>
             <!-- D2 Air X15 shares this Connect IQ target with Venu 4 45 mm. -->
             <iq:product id="venu445mm"/>
+            <iq:product id="d2mach1"/>
         </iq:products>
         <iq:permissions>
             <iq:uses-permission id="Background"/>

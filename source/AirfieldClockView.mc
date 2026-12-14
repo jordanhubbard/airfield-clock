@@ -15,19 +15,28 @@ class AirfieldClockView extends WatchUi.WatchFace {
     var _badgeFont;
     var _labelFont;
     var _statusFont;
+    var _fontScale = null;
 
     function initialize() {
         WatchFace.initialize();
-        _timeFont = Graphics.getVectorFont({:face => "RobotoCondensedBold", :size => 130});
-        _utcFont = Graphics.getVectorFont({:face => "RobotoCondensedBold", :size => 53});
-        _badgeFont = Graphics.getVectorFont({:face => "RobotoCondensedBold", :size => 34});
-        _labelFont = Graphics.getVectorFont({:face => "RobotoRegular", :size => 27});
-        _statusFont = Graphics.getVectorFont({:face => "RobotoRegular", :size => 18});
+    }
+
+    function configureFonts(scale) {
+        if (_fontScale == scale) { return; }
+        // Match text to the scaled geometry on both 454- and 416-pixel screens.
+        _timeFont = Graphics.getVectorFont({:face => "RobotoCondensedBold", :size => Math.round(130 * scale).toNumber()});
+        _utcFont = Graphics.getVectorFont({:face => "RobotoCondensedBold", :size => Math.round(53 * scale).toNumber()});
+        _badgeFont = Graphics.getVectorFont({:face => "RobotoCondensedBold", :size => Math.round(34 * scale).toNumber()});
+        // Mach 1 provides the condensed family, but not RobotoRegular.
+        var regularFaces = ["RobotoRegular", "RobotoCondensedRegular"];
+        _labelFont = Graphics.getVectorFont({:face => regularFaces, :size => Math.round(27 * scale).toNumber()});
+        _statusFont = Graphics.getVectorFont({:face => regularFaces, :size => Math.round(18 * scale).toNumber()});
         if (_timeFont == null) { _timeFont = Graphics.FONT_NUMBER_HOT; }
         if (_utcFont == null) { _utcFont = Graphics.FONT_MEDIUM; }
         if (_badgeFont == null) { _badgeFont = Graphics.FONT_SMALL; }
         if (_labelFont == null) { _labelFont = Graphics.FONT_XTINY; }
         if (_statusFont == null) { _statusFont = Graphics.FONT_XTINY; }
+        _fontScale = scale;
     }
 
     function onEnterSleep() {
@@ -42,11 +51,12 @@ class AirfieldClockView extends WatchUi.WatchFace {
         var w = dc.getWidth();
         var h = dc.getHeight();
         var cx = w / 2;
-        var scale = Math.min(w, h) / 454.0;
+        // Math.min requires API 6.0.3; D2 Mach 1 runs Connect IQ 5.x.
+        var scale = (w < h ? w : h) / 454.0;
+        configureFonts(scale);
         dc.setAntiAlias(true);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
-        drawCompassRing(dc, cx, h / 2, scale, _statusFont);
 
         var local = System.getClockTime();
         var utc = Gregorian.utcInfo(Time.now(), Time.FORMAT_SHORT);
@@ -55,14 +65,15 @@ class AirfieldClockView extends WatchUi.WatchFace {
 
         if (_sleep) {
             dc.setColor(0xAAAAAA, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx, h / 2 - 58 * scale, _timeFont,
+            dc.drawText(cx, h / 2 - 85 * scale, _timeFont,
                         localText, Graphics.TEXT_JUSTIFY_CENTER);
             dc.setColor(0x4EA9B7, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx, h / 2 + 35 * scale, _labelFont,
+            dc.drawText(cx, h / 2 + 55 * scale, _labelFont,
                         "UTC " + utcText, Graphics.TEXT_JUSTIFY_CENTER);
             return;
         }
 
+        drawCompassRing(dc, cx, h / 2, scale, _statusFont);
         ensureWeatherRetry();
         updateNearbyPosition();
 
@@ -90,7 +101,7 @@ class AirfieldClockView extends WatchUi.WatchFace {
         dc.setColor(0x56CAD7, Graphics.COLOR_TRANSPARENT);
         var airportLabel;
         if (nearby) {
-            airportLabel = weather == null ? "NEARBY  /  SEARCHING" : "NEARBY  /  " + airport;
+            airportLabel = weather == null ? "NEAREST  /  SEARCHING" : "NEAREST  /  " + airport;
         } else {
             airportLabel = airport.equals(home) ? "HOME  /  " + airport : "AIRFIELD  /  " + airport;
         }
@@ -184,9 +195,7 @@ class AirfieldClockView extends WatchUi.WatchFace {
             var coordinates = conditions.observationLocationPosition.toDegrees();
             var oldLat = Storage.getValue("nearbyLat");
             var oldLon = Storage.getValue("nearbyLon");
-            if (oldLat == null || oldLon == null ||
-                Math.abs(coordinates[0] - oldLat) > 0.15 ||
-                Math.abs(coordinates[1] - oldLon) > 0.15) {
+            if (nearestPositionChanged(oldLat, oldLon, coordinates[0], coordinates[1])) {
                 Storage.setValue("nearbyLat", coordinates[0]);
                 Storage.setValue("nearbyLon", coordinates[1]);
                 Storage.deleteValue("metar");
@@ -197,6 +206,14 @@ class AirfieldClockView extends WatchUi.WatchFace {
             Storage.setValue("metarStatus", "WAIT LOCATION");
         }
     }
+}
+
+function nearestPositionChanged(oldLat, oldLon, latitude, longitude) {
+    if (oldLat == null || oldLon == null) { return true; }
+    // Math.abs, like Math.min, requires API 6.0.3. Keep this path valid on 5.x.
+    var dy = latitude - oldLat;
+    var dx = longitude - oldLon;
+    return dy > 0.01 || dy < -0.01 || dx > 0.01 || dx < -0.01;
 }
 
 function drawCompassRing(dc, cx, cy, scale, font) {
